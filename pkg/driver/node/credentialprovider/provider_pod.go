@@ -75,11 +75,12 @@ func (c *Provider) provideFromPod(ctx context.Context, provideCtx ProvideContext
 
 	if provideCtx.IsSystemDMountpoint() {
 		cacheKey := podNamespace + "/" + podServiceAccount
-		// This is only needed for `SystemdMounter` to ensure cache folders are not shared accidentally,
-		// with `PodMounter`, cache folders are unique to the Mountpoint Pods.
+		// This is only needed for systemd (V1) mounts to ensure cache folders are not shared accidentally.
 		env[envprovider.EnvMountpointCacheKey] = cacheKey
-		env[envprovider.EnvConfigFile] = filepath.Join(provideCtx.EnvPath, "disable-config")
-		env[envprovider.EnvSharedCredentialsFile] = filepath.Join(provideCtx.EnvPath, "disable-credentials")
+		// Mountpoint runs on the host: an empty file keeps it from reading the host's AWS config and
+		// credentials files. The file must exist, since Mountpoint logs a configured path that doesn't.
+		env[envprovider.EnvConfigFile] = os.DevNull
+		env[envprovider.EnvSharedCredentialsFile] = os.DevNull
 	}
 
 	// 3. Provide credentials with IRSA. If not configured, provide credentials with EKS Pod Identity instead.
@@ -142,12 +143,12 @@ func (c *Provider) cleanupFromPod(cleanupCtx CleanupContext) error {
 	return errors.Join(errSTS, errEKS)
 }
 
-var errMissingServiceAccountAnnotationForIRSA = errors.New("Missing role annotation on pod's service account")
+var errMissingServiceAccountAnnotationForIRSA = errors.New("missing role annotation on pod's service account")
 
 // findPodServiceAccountRole tries to provide associated AWS IAM role for service account specified in the volume context.
 func (c *Provider) findPodServiceAccountRole(ctx context.Context, provideCtx ProvideContext) (string, error) {
-	// PodMounter takes the IAM role ARN from the MountpointS3PodAttachment custom resource, and DaemonsetMounter
-	// from the role the volume was first mounted with, so an empty one means EKS Pod Identity.
+	// V2 Mountpoint Pods take the IAM role ARN from their MountpointS3PodAttachment custom resource, and
+	// DaemonsetMounter from the role the volume was first mounted with, so an empty one means EKS Pod Identity.
 	if provideCtx.IsPodMountpoint() || provideCtx.MountKind == MountKindDaemonset {
 		if provideCtx.ServiceAccountEKSRoleARN != "" {
 			return provideCtx.ServiceAccountEKSRoleARN, nil

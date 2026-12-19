@@ -17,14 +17,14 @@ import (
 	mock_driver "github.com/awslabs/mountpoint-s3-csi-driver/pkg/driver/node/mounter/mocks"
 )
 
-// mountpointBucketError is Mountpoint's argument error, which the mounter relays through its error file, for a
+// mountpointBucketError is Mountpoint's argument error, which the Mountpoint Runner relays through its error file, for a
 // bucket name carrying CR/LF and a forged klog record.
 const mountpointBucketError = "Mountpoint for mount test-volume-id failed: error: invalid value " +
 	"'bucket_log_injection_before\r\nI9999 00:00:00.000000 1 FORGED_RECORD bucket_log_injection_after' for " +
 	"'<BUCKET_NAME>': the bucket must have a valid name (only letters, numbers, . and -) or a valid ARN\n"
 
 // The gRPC error that kubelet logs and turns into a FailedMount event must stay on one line, whatever text the
-// mounter's error carries.
+// Mountpoint Runner's error carries.
 func TestNodePublishVolumeErrorHasNoControlCharacters(t *testing.T) {
 	mockCtl := gomock.NewController(t)
 	mockMounter := mock_driver.NewMockMounter(mockCtl)
@@ -38,7 +38,7 @@ func TestNodePublishVolumeErrorHasNoControlCharacters(t *testing.T) {
 			AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}},
 			AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_MULTI_NODE_MULTI_WRITER},
 		},
-		TargetPath:    "/var/lib/kubelet/target/path",
+		TargetPath:    "/var/lib/kubelet/pods/0b9c3e6a-1111-2222-3333-444455556666/volumes/kubernetes.io~csi/s3-pv/mount",
 		VolumeContext: map[string]string{"bucketName": "test-bucket-name"},
 	}
 	_, err := logErrorsInterceptor(context.Background(), req, &grpc.UnaryServerInfo{FullMethod: "/csi.v1.Node/NodePublishVolume"},

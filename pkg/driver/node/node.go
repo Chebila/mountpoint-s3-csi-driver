@@ -20,6 +20,7 @@ import (
 	"context"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -102,8 +103,8 @@ func (ns *S3NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePubl
 		return nil, status.Error(codes.InvalidArgument, "Bucket name not provided")
 	}
 	// Mountpoint can write a value we pass it (an argument, or an environment variable such as AWS_REGION) as is to
-	// its stderr, which the mounter DaemonSet relays one record per line, so reject a line break in it here. Mount
-	// options are checked below. The mounter DaemonSet escapes other control characters, such as a tab, in each line.
+	// its stderr, which the Mountpoint Runner DaemonSet relays one record per line, so reject a line break in it here. Mount
+	// options are checked below. The Mountpoint Runner DaemonSet escapes other control characters, such as a tab, in each line.
 	if key, value, found := volumeAttributeWithLineBreak(volumeCtx); found {
 		if envprovider.IsUserEnvKey(key) {
 			// An environment variable can hold a secret, such as a proxy password, and this error reaches the Pod's
@@ -124,6 +125,10 @@ func (ns *S3NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePubl
 	targetContainer, err := util.KubeletHostPathToContainerPath(targetHost)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "Failed to translate target path %q: %v", targetHost, err)
+	}
+
+	if err := validateTargetPath(targetContainer); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "Invalid target path %q: %v", targetHost, err)
 	}
 
 	volCap := req.GetVolumeCapability()
@@ -182,7 +187,7 @@ func (ns *S3NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePubl
 	}
 
 	if !args.Has(mountpoint.ArgAllowOther) {
-		// If customer container is running as root we need to add --allow-root as Mountpoint Pod is not run as root
+		// If customer container is running as root we need to add --allow-root as Mountpoint does not run as root
 		args.SetIfAbsent(mountpoint.ArgAllowRoot, mountpoint.ArgNoValue)
 	}
 
@@ -224,6 +229,9 @@ func (ns *S3NodeServer) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUn
 	targetContainer, err := util.KubeletHostPathToContainerPath(targetHost)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "Failed to translate target path %q: %v", targetHost, err)
+	}
+	if err := validateTargetPath(targetContainer); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "Invalid target path %q: %v", targetHost, err)
 	}
 
 	mounted, err := ns.Mounter.IsMountPoint(targetContainer)
@@ -357,6 +365,20 @@ func credentialCleanupContextFromUnpublishRequest(req *csi.NodeUnpublishVolumeRe
 		VolumeID: req.GetVolumeId(),
 		PodID:    podID,
 	}
+}
+
+// validateTargetPath checks that target is exactly
+// <kubelet path>/pods/<pod UID>/volumes/kubernetes.io~csi/<volume name>/mount, the form the kubelet generates.
+func validateTargetPath(target string) error {
+	parsed, err := targetpath.Parse(target)
+	if err != nil {
+		return err
+	}
+	expected := filepath.Join(util.ContainerKubeletPath(), "pods", parsed.PodID, "volumes", "kubernetes.io~csi", parsed.VolumeID, "mount")
+	if target != expected {
+		return targetpath.ErrInvalidTargetPath
+	}
+	return nil
 }
 
 func podIDFromTargetPath(target string) (string, bool) {
